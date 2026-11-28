@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ImagePlus, Loader2, Plus, Send, Trash2 } from "lucide-react";
+import BeforeAfterSlider from "@/components/BeforeAfterSlider";
 import {
   checkOwnerToken,
   createComparisonBoard,
@@ -401,6 +402,31 @@ export default function NewComparisonBoardPage() {
             {sendingKey === "image" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             비교판 이미지 고객에게 보내기
           </button>
+
+          {/* 고객이 실제로 보게 될 /compare 공개 화면과 같은 방식 — 발행 전에
+              여기서 바로 손으로 밀어보며 확인할 수 있다. */}
+          <div className="space-y-4 rounded-2xl bg-white p-4 shadow-sm">
+            <p className="text-[13px] font-bold text-slate-500">미리보기 — 손으로 밀어서 전후 비교</p>
+            {board.areas.map((area) => (
+              <div key={area.label} className="space-y-2.5">
+                <p className="text-[13.5px] font-semibold text-slate-700">{area.label}</p>
+                {area.options.map((opt, i) => (
+                  <div key={opt.id} className="space-y-1">
+                    {area.options.length > 1 && (
+                      <p className="text-[12px] text-slate-500">
+                        옵션 {i + 1} ({opt.label})
+                      </p>
+                    )}
+                    <BeforeAfterSlider
+                      beforeSrc={area.before_photo.url}
+                      afterSrc={opt.photo.url}
+                      className="aspect-[4/3] w-full overflow-hidden rounded-lg"
+                    />
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
 
           <div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
             <p className="text-[13px] font-bold text-slate-500">부위별 전후 비교 영상</p>
