@@ -234,3 +234,14 @@ def list_quotes() -> list[dict]:
     # 원인을 찾을 수 없게 된다. 견적서 하나가 망가져도 나머지는 보여야 한다.
     quotes.sort(key=lambda q: q.get("created_at") or "", reverse=True)
     return quotes
+
+
+def delete_quote(job_id: str) -> bool:
+    """견적서 스냅샷 파일 하나를 통째로 지운다 — 가게부 화면에서 테스트로 만든
+    "매출" 거래를 정리할 때 쓴다(사진·서명 등 원본 파일은 안 지우고 견적
+    기록만 지운다, proposal_store.delete_proposal과 같은 원칙). 되돌릴 수 없다."""
+    path = QUOTES_DIR / f"{job_id}.json"
+    if not path.exists():
+        return False
+    path.unlink()
+    return True

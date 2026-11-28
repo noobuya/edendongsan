@@ -839,11 +839,13 @@ export async function deleteLedgerEntry(entryId: string, ownerToken: string): Pr
 export async function deleteLedgerEntriesBulk(
   ownerToken: string,
   fromDate?: string,
-  toDate?: string
-): Promise<{ deleted: number }> {
+  toDate?: string,
+  includeQuotes = false
+): Promise<{ deleted: number; deleted_quotes: number }> {
   const params = new URLSearchParams();
   if (fromDate) params.set("from_date", fromDate);
   if (toDate) params.set("to_date", toDate);
+  if (includeQuotes) params.set("include_quotes", "true");
   const qs = params.toString();
   const res = await apiFetch(`${API_BASE}/api/ledger/entries${qs ? `?${qs}` : ""}`, {
     method: "DELETE",
@@ -851,6 +853,16 @@ export async function deleteLedgerEntriesBulk(
   });
   if (!res.ok) throw new Error(await extractErrorMessage(res, "일괄 삭제에 실패했습니다."));
   return res.json();
+}
+
+/** 가게부의 "매출" 거래 한 건(완료 견적 전체)을 지운다 — 테스트로 만든
+ *  견적을 정리할 때 쓴다. 되돌릴 수 없다. */
+export async function deleteLedgerQuote(jobId: string, ownerToken: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/api/ledger/quotes/${jobId}`, {
+    method: "DELETE",
+    headers: ownerHeaders(ownerToken),
+  });
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "견적을 삭제하지 못했습니다."));
 }
 
 export async function uploadWorkPhoto(

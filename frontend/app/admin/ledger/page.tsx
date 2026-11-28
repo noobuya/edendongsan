@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { BookText, Calculator, Loader2, Pencil, Plus, Trash2, TrendingUp, X } from "lucide-react";
+import { BookText, Calculator, Loader2, Pencil, Plus, TrendingUp, X } from "lucide-react";
 import {
   createLedgerEntry,
   deleteLedgerEntriesBulk,
   deleteLedgerEntry,
+  deleteLedgerQuote,
   getLedgerSummary,
   updateLedgerEntry,
   type LedgerEntry,
@@ -15,6 +16,11 @@ import {
   type LedgerSummary,
   type LedgerTransaction,
 } from "@/lib/api";
+
+const HOLD_MS = 3000;
+// 손가락은 가만히 있어도 미세하게 흔들린다 — 이 정도 움직임까지는 "누르고 있는
+// 중"으로 본다(BusinessBanner.tsx의 3초 길게 누르기와 같은 값·같은 이유).
+const MOVE_TOLERANCE_PX = 12;
 
 const TOKEN_KEY = "eden-admin-token";
 
@@ -159,13 +165,25 @@ export default function AdminLedgerPage() {
     }
   }
 
-  async function removeEntry(entry: LedgerTransaction) {
-    if (!window.confirm(`"${entry.category}" ${won(entry.amount)} 항목을 삭제할까요?`)) return;
-    const id = entry.id.replace(/^manual:/, "");
-    setDeletingId(id);
+  // 거래 내역 한 건 삭제 — 수동 입력은 그 항목만, "매출"은 완료 견적 전체를
+  // 지운다(인건비는 아직 개별 삭제 대상이 없음). 행을 3초간 눌러서 호출한다
+  // (TransactionRow 참고, 사장님 요청: "건수별로 3초를 눌루면 삭제").
+  async function removeTransaction(t: LedgerTransaction) {
+    if (t.source === "labor") {
+      window.alert("인건비 항목은 아직 개별 삭제를 지원하지 않아요.");
+      return;
+    }
+    const what =
+      t.source === "quote"
+        ? `"${t.counterparty || "고객명 미입력"}" 견적(매출) 전체`
+        : `"${t.category}" ${won(t.amount)} 항목`;
+    if (!window.confirm(`${what}을 삭제할까요? 되돌릴 수 없어요.`)) return;
+    const rawId = t.id.replace(/^(manual|quote):/, "");
+    setDeletingId(t.id);
     setError(null);
     try {
-      await deleteLedgerEntry(id, token);
+      if (t.source === "manual") await deleteLedgerEntry(rawId, token);
+      else await deleteLedgerQuote(rawId, token);
       await load(token, month);
     } catch (e) {
       setError(e instanceof Error ? e.message : "삭제하지 못했습니다.");
@@ -174,25 +192,38 @@ export default function AdminLedgerPage() {
     }
   }
 
-  // ── 지난 기록 한 번에 삭제 ── 매출(완료 견적)·인건비(현장 지원)는 수동 입력과
-  // 다른 저장소의 값이라 영향받지 않는다. "연습용으로 쓴 기록 초기화" 요청 대응.
+  // ── 지난 기록 한 번에 삭제 ── 수동 입력은 늘 포함되고, "매출(완료 견적)도
+  // 함께 삭제" 체크 시 같은 기간 기준으로 완료 견적도 함께 지운다("테스트
+  // 데이터라 처음부터 다시 시작해야 한다" 요청 대응). 인건비는 현재 완료
+  // 처리된 기록이 없어 다루지 않는다.
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [cleanupFrom, setCleanupFrom] = useState("");
   const [cleanupTo, setCleanupTo] = useState("");
+  const [cleanupIncludeQuotes, setCleanupIncludeQuotes] = useState(false);
   const [cleaning, setCleaning] = useState(false);
+
+  function cleanupResultMessage(deleted: number, deletedQuotes: number): string {
+    return deletedQuotes > 0 ? `직접 입력 ${deleted}건, 매출(견적) ${deletedQuotes}건 삭제했어요.` : `${deleted}건 삭제했어요.`;
+  }
 
   async function handleCleanupRange() {
     const range = cleanupFrom && cleanupTo ? `${cleanupFrom} ~ ${cleanupTo}` : cleanupFrom ? `${cleanupFrom} 이후` : `${cleanupTo} 이전`;
-    if (!window.confirm(`${range} 기간의 직접 입력한 수입/지출 기록을 모두 삭제할까요? 되돌릴 수 없어요.`)) return;
+    const scope = cleanupIncludeQuotes ? "직접 입력한 기록과 매출(완료 견적)을" : "직접 입력한 수입/지출 기록을";
+    if (!window.confirm(`${range} 기간의 ${scope} 모두 삭제할까요? 되돌릴 수 없어요.`)) return;
     setCleaning(true);
     setError(null);
     try {
-      const { deleted } = await deleteLedgerEntriesBulk(token, cleanupFrom || undefined, cleanupTo || undefined);
+      const { deleted, deleted_quotes } = await deleteLedgerEntriesBulk(
+        token,
+        cleanupFrom || undefined,
+        cleanupTo || undefined,
+        cleanupIncludeQuotes
+      );
       await load(token, month);
       setCleanupOpen(false);
       setCleanupFrom("");
       setCleanupTo("");
-      window.alert(`${deleted}건 삭제했어요.`);
+      window.alert(cleanupResultMessage(deleted, deleted_quotes));
     } catch (e) {
       setError(e instanceof Error ? e.message : "일괄 삭제에 실패했습니다.");
     } finally {
@@ -201,15 +232,16 @@ export default function AdminLedgerPage() {
   }
 
   async function handleCleanupAll() {
-    if (!window.confirm("직접 입력한 수입/지출 기록을 전부 삭제할까요? 매출·인건비 자동 집계는 그대로 남고, 되돌릴 수 없어요.")) return;
+    const scope = cleanupIncludeQuotes ? "직접 입력한 기록과 매출(완료 견적) 전부를" : "직접 입력한 수입/지출 기록 전부를";
+    if (!window.confirm(`${scope} 삭제할까요? ${cleanupIncludeQuotes ? "" : "매출·인건비 자동 집계는 그대로 남고, "}되돌릴 수 없어요.`)) return;
     if (!window.confirm("정말로 전체 삭제할까요? 한 번 더 확인할게요.")) return;
     setCleaning(true);
     setError(null);
     try {
-      const { deleted } = await deleteLedgerEntriesBulk(token);
+      const { deleted, deleted_quotes } = await deleteLedgerEntriesBulk(token, undefined, undefined, cleanupIncludeQuotes);
       await load(token, month);
       setCleanupOpen(false);
-      window.alert(`${deleted}건 삭제했어요.`);
+      window.alert(cleanupResultMessage(deleted, deleted_quotes));
     } catch (e) {
       setError(e instanceof Error ? e.message : "일괄 삭제에 실패했습니다.");
     } finally {
@@ -400,78 +432,22 @@ export default function AdminLedgerPage() {
             ) : (
               <ul className="divide-y divide-slate-100">
                 {summary.transactions.map((t) => (
-                  <li key={t.id} className="flex items-center gap-3 px-4 py-3.5">
-                    <div className="w-14 shrink-0 text-[12px] text-slate-400">{dateLabel(t.date)}</div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-bold ${
-                            t.source === "quote"
-                              ? "bg-indigo-50 text-indigo-700"
-                              : t.source === "labor"
-                                ? "bg-amber-50 text-amber-700"
-                                : t.type === "income"
-                                  ? "bg-emerald-50 text-emerald-700"
-                                  : "bg-slate-100 text-slate-600"
-                          }`}
-                        >
-                          {SOURCE_LABEL[t.source]}
-                        </span>
-                        <p className="min-w-0 truncate text-[14px] font-semibold text-slate-900">{t.category}</p>
-                      </div>
-                      <p className="mt-0.5 truncate text-[12.5px] text-slate-400">
-                        {[t.counterparty, t.memo].filter(Boolean).join(" · ") || "-"}
-                      </p>
-                    </div>
-                    <p
-                      className={`shrink-0 text-[15px] font-bold tabular-nums ${
-                        t.type === "income" ? "text-emerald-600" : "text-rose-600"
-                      }`}
-                    >
-                      {t.type === "income" ? "+" : "-"}
-                      {won(t.amount)}
-                    </p>
-                    {t.source === "quote" && t.job_id ? (
-                      <Link
-                        href={`/?job=${t.job_id}`}
-                        className="shrink-0 rounded-lg bg-slate-50 px-2 py-1.5 text-[12px] font-semibold text-slate-500"
-                      >
-                        보기
-                      </Link>
-                    ) : t.source === "manual" ? (
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          aria-label="수정"
-                          onClick={() => openEdit(t)}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-50 text-slate-500"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="삭제"
-                          disabled={deletingId === t.id.replace(/^manual:/, "")}
-                          onClick={() => removeEntry(t)}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-50 text-rose-500 disabled:opacity-50"
-                        >
-                          {deletingId === t.id.replace(/^manual:/, "") ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    ) : null}
-                  </li>
+                  <TransactionRow
+                    key={t.id}
+                    t={t}
+                    deleting={deletingId === t.id}
+                    onEdit={() => openEdit(t)}
+                    onDelete={() => removeTransaction(t)}
+                  />
                 ))}
               </ul>
             )}
           </section>
 
           <p className="px-1 text-[11.5px] leading-relaxed text-slate-400">
-            매출은 서명 완료일(없으면 생성일), 인건비는 완료 처리된 현장의 작업일 기준으로 자동 집계돼요. 그 밖의
-            수입·지출은 직접 추가한 항목이에요 — 연필 아이콘으로 고치거나 휴지통 아이콘으로 한 건씩 지울 수 있어요.
+            매출은 서명 완료일(없으면 생성일), 인건비는 완료 처리된 현장의 작업일 기준으로 자동 집계돼요. 수동
+            입력 항목은 연필 아이콘으로 고칠 수 있고, 어떤 거래든 줄을 3초간 꾹 누르면 삭제할 수 있어요
+            (매출은 해당 견적 전체가 지워져요 — 되돌릴 수 없으니 신중하게).
           </p>
 
           {/* 지난 기록 한 번에 삭제 — 매출·인건비 자동 집계는 건드리지 않고
@@ -488,9 +464,18 @@ export default function AdminLedgerPage() {
             {cleanupOpen && (
               <div className="mt-3 space-y-3">
                 <p className="text-[12px] leading-relaxed text-rose-700/80">
-                  날짜를 고르면 그 기간의 직접 입력 항목만 한 번에 지워요(매출·인건비 자동 집계는 그대로 남아요).
-                  둘 다 비워두고 "전체 삭제"를 누르면 직접 입력한 기록 전부가 지워집니다.
+                  날짜를 고르면 그 기간의 직접 입력 항목을 한 번에 지워요. 둘 다 비워두고 "전체 삭제"를 누르면
+                  직접 입력한 기록 전부가 지워집니다.
                 </p>
+                <label className="flex items-center gap-2 text-[12.5px] font-semibold text-rose-700">
+                  <input
+                    type="checkbox"
+                    checked={cleanupIncludeQuotes}
+                    onChange={(e) => setCleanupIncludeQuotes(e.target.checked)}
+                    className="h-4 w-4 accent-rose-600"
+                  />
+                  매출(완료 견적)도 같은 기간 기준으로 함께 삭제 (테스트로 만든 견적 정리용)
+                </label>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <span className="mb-1 block text-[11.5px] font-semibold text-rose-600">시작일 (선택)</span>
@@ -535,5 +520,115 @@ export default function AdminLedgerPage() {
         </>
       )}
     </main>
+  );
+}
+
+/** 거래 내역 한 줄 — BusinessBanner.tsx의 3초 길게 누르기와 같은 패턴으로,
+ *  줄 전체를 3초간 누르고 있으면 삭제를 확인한다(사장님 요청: "건수별로 3초를
+ *  눌루면 삭제문구가 뜰 수 있게"). 매출은 "보기" 링크, 수동 입력은 연필(수정)
+ *  버튼을 그대로 두고 탭으로 쓸 수 있다 — 3초 미만의 탭은 삭제를 발동하지
+ *  않으므로 서로 부딪히지 않는다. */
+function TransactionRow({
+  t,
+  deleting,
+  onEdit,
+  onDelete,
+}: {
+  t: LedgerTransaction;
+  deleting: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startRef = useRef<{ x: number; y: number } | null>(null);
+  const [holding, setHolding] = useState(false);
+
+  function startHold(e: React.PointerEvent<HTMLLIElement>) {
+    startRef.current = { x: e.clientX, y: e.clientY };
+    setHolding(true);
+    timerRef.current = setTimeout(() => {
+      setHolding(false);
+      onDelete();
+    }, HOLD_MS);
+  }
+  function cancelHold() {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    setHolding(false);
+  }
+  function handleMove(e: React.PointerEvent<HTMLLIElement>) {
+    const start = startRef.current;
+    if (start && timerRef.current && Math.hypot(e.clientX - start.x, e.clientY - start.y) > MOVE_TOLERANCE_PX) {
+      cancelHold();
+    }
+  }
+
+  return (
+    <li
+      onPointerDown={startHold}
+      onPointerMove={handleMove}
+      onPointerUp={cancelHold}
+      onPointerCancel={cancelHold}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{ WebkitTouchCallout: "none", touchAction: "manipulation" }}
+      className="relative flex select-none items-center gap-3 overflow-hidden px-4 py-3.5"
+    >
+      {/* 누르고 있는 동안 차오르는 삭제 진행 표시 — 뭔가 진행 중이라는 신호. */}
+      <span
+        className={`pointer-events-none absolute inset-0 bg-rose-500/10 ${holding ? "w-full" : "w-0"}`}
+        style={{ transition: holding ? `width ${HOLD_MS}ms linear` : "none" }}
+      />
+      <div className="relative w-14 shrink-0 text-[12px] text-slate-400">{dateLabel(t.date)}</div>
+      <div className="relative min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <span
+            className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-bold ${
+              t.source === "quote"
+                ? "bg-indigo-50 text-indigo-700"
+                : t.source === "labor"
+                  ? "bg-amber-50 text-amber-700"
+                  : t.type === "income"
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-slate-100 text-slate-600"
+            }`}
+          >
+            {SOURCE_LABEL[t.source]}
+          </span>
+          <p className="min-w-0 truncate text-[14px] font-semibold text-slate-900">{t.category}</p>
+        </div>
+        <p className="mt-0.5 truncate text-[12.5px] text-slate-400">
+          {[t.counterparty, t.memo].filter(Boolean).join(" · ") || "-"}
+        </p>
+      </div>
+      <p
+        className={`relative shrink-0 text-[15px] font-bold tabular-nums ${
+          t.type === "income" ? "text-emerald-600" : "text-rose-600"
+        }`}
+      >
+        {t.type === "income" ? "+" : "-"}
+        {won(t.amount)}
+      </p>
+      {deleting ? (
+        <Loader2 className="relative h-4 w-4 shrink-0 animate-spin text-rose-500" />
+      ) : t.source === "quote" && t.job_id ? (
+        <Link
+          href={`/?job=${t.job_id}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="relative shrink-0 rounded-lg bg-slate-50 px-2 py-1.5 text-[12px] font-semibold text-slate-500"
+        >
+          보기
+        </Link>
+      ) : t.source === "manual" ? (
+        <button
+          type="button"
+          aria-label="수정"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={onEdit}
+          className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-500"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
+    </li>
   );
 }

@@ -13,6 +13,7 @@ from app import ledger_store as store
 from app.database import SessionLocal
 from app.models import ApplicationStatus, FieldJob, JobApplication, User
 from app.owner_auth import is_owner
+from app.quotes_store import delete_quote as _delete_quote_file
 from app.quotes_store import list_quotes
 from app.routers.finance import _add_months, _parse_month, _quote_month_key
 from app.schemas import LedgerEntry, LedgerEntryRequest, LedgerSummaryResponse, LedgerTransaction
@@ -158,8 +159,33 @@ async def delete_manual_entry(entry_id: str):
 
 
 @router.delete("/entries")
-async def delete_manual_entries_bulk(from_date: str | None = None, to_date: str | None = None):
-    """지난 기록을 한 번에 정리한다(둘 다 안 주면 수동 항목 전체 삭제) — 매출·
-    인건비는 이 테이블에 없는 별도 저장소 값이라 영향받지 않는다."""
+async def delete_manual_entries_bulk(from_date: str | None = None, to_date: str | None = None, include_quotes: bool = False):
+    """지난 기록을 한 번에 정리한다(둘 다 안 주면 수동 항목 전체 삭제). 수동
+    입력 항목만 지우는 게 기본이고, include_quotes=true면 "매출"(완료 견적)도
+    같은 기간 기준으로 함께 지운다 — 테스트로 만든 견적까지 한 번에 정리할
+    때 쓴다. 인건비는 아직 삭제 대상이 없어(완료 처리된 현장 실습 기록 없음)
+    다루지 않는다."""
     deleted = store.delete_entries(from_date, to_date)
-    return {"deleted": deleted}
+    deleted_quotes = 0
+    if include_quotes:
+        for quote in list_quotes():
+            if quote.get("status") != "done" or quote.get("kind") == "blog_only":
+                continue
+            date = _quote_date(quote)
+            if from_date and date < from_date:
+                continue
+            if to_date and date > to_date:
+                continue
+            if _delete_quote_file(quote["job_id"]):
+                deleted_quotes += 1
+    return {"deleted": deleted, "deleted_quotes": deleted_quotes}
+
+
+@router.delete("/quotes/{job_id}")
+async def delete_quote_transaction(job_id: str):
+    """가게부의 "매출" 거래 한 건을 지운다 — 해당 견적서 전체를 삭제한다
+    (사진 파일 자체는 안 지운다, quotes_store.delete_quote 참고). 테스트로
+    만든 견적을 한 건씩 정리할 때 쓴다. 되돌릴 수 없다."""
+    if not _delete_quote_file(job_id):
+        raise HTTPException(status_code=404, detail="견적서를 찾을 수 없습니다.")
+    return {"ok": True}
