@@ -42,6 +42,33 @@ function emptyArea(): AreaDraft {
   return { label: "", beforeFile: null, beforePreviewUrl: "", options: [emptyOption()] };
 }
 
+// 서버(routers/comparison.py의 _save_photo)도 어차피 2000px로 줄여 저장하므로,
+// 휴대폰에서 미리 줄여 보내 업로드 용량·시간을 줄인다. 제미나이 원본 PNG와 휴대폰
+// 원본 사진 여러 장을 그대로 보내면 Caddy 업로드 한도(60MB)나 느린 모바일 회선에서
+// 실패할 수 있다. 브라우저가 못 여는 형식(HEIC 등)은 원본 그대로 보내 서버가 처리한다.
+const UPLOAD_MAX_PX = 2000;
+
+async function downscaleForUpload(file: File): Promise<File> {
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const scale = Math.min(1, UPLOAD_MAX_PX / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.fillStyle = "#fff"; // 투명 PNG 배경이 검게 나오지 않게
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
+}
+
 /** "부위 이름"은 원래부터 자유 입력이라 주방 싱크대·진열장 말고 무엇이든 적을 수
  *  있었지만(제한 없음), 사장님이 실제로 시공하는 품목 전부를 빠르게 고를 수 있게
  *  lib/workItems.ts(시공 항목 정의)·chat-quote 프리셋과 같은 이름으로 빠른 선택
@@ -164,32 +191,50 @@ export default function NewComparisonBoardPage() {
     updateOption(areaIndex, optIndex, { file, previewUrl: file ? URL.createObjectURL(file) : "" });
   }
 
-  const canSubmit =
-    title.trim().length > 0 &&
-    areas.length > 0 &&
-    areas.every(
-      (a) => a.label.trim() && a.beforeFile && a.options.length > 0 && a.options.every((o) => o.label.trim() && o.file)
-    );
+  // 사진을 다 넣고도 "부위 이름"·"옵션 이름"을 안 적으면 버튼이 아무 안내 없이
+  // 흐리게 잠겨 있어서 "사진을 넣어도 안 만들어진다"로 보였다(2026-12-02 보고).
+  // 이름은 비어 있으면 "부위 1"·"옵션 1"로 채우고, 진짜 필요한 것(제목·사진)이
+  // 빠졌을 때만 무엇이 빠졌는지 알려준다.
+  function missingItems(): string[] {
+    const missing: string[] = [];
+    if (!title.trim()) missing.push("제목");
+    if (areas.length === 0) missing.push("비교할 부위");
+    areas.forEach((a, i) => {
+      const name = a.label.trim() || `부위 ${i + 1}`;
+      if (!a.beforeFile) missing.push(`${name}의 시공전 사진`);
+      if (a.options.length === 0) missing.push(`${name}의 시공후 옵션`);
+      a.options.forEach((o, j) => {
+        if (!o.file) missing.push(`${name} - ${o.label.trim() || `옵션 ${j + 1}`}의 AI 시공후 사진`);
+      });
+    });
+    return missing;
+  }
 
   async function handleGenerate() {
-    if (!ownerToken || !canSubmit) return;
+    if (!ownerToken || generating) return;
+    const missing = missingItems();
+    if (missing.length > 0) {
+      setError(`아직 빠진 게 있어요: ${missing.join(", ")}`);
+      return;
+    }
     setGenerating(true);
     setError(null);
     try {
-      const layout: ComparisonAreaInput[] = areas.map((a) => ({
-        label: a.label.trim(),
-        options: a.options.map((o) => ({
-          label: o.label.trim(),
+      const layout: ComparisonAreaInput[] = areas.map((a, i) => ({
+        label: a.label.trim() || `부위 ${i + 1}`,
+        options: a.options.map((o, j) => ({
+          label: o.label.trim() || `옵션 ${j + 1}`,
           caption: o.caption.trim(),
           price_note: o.priceNote.trim(),
           film_name: o.filmName.trim(),
         })),
       }));
-      const photos: File[] = [];
+      const originals: File[] = [];
       areas.forEach((a) => {
-        photos.push(a.beforeFile as File);
-        a.options.forEach((o) => photos.push(o.file as File));
+        originals.push(a.beforeFile as File);
+        a.options.forEach((o) => originals.push(o.file as File));
       });
+      const photos = await Promise.all(originals.map(downscaleForUpload));
       const created = await createComparisonBoard(title.trim(), priceNote.trim(), layout, photos, ownerToken);
       setBoard(created);
     } catch (err) {
@@ -370,7 +415,7 @@ export default function NewComparisonBoardPage() {
           <button
             type="button"
             onClick={handleGenerate}
-            disabled={!canSubmit || generating}
+            disabled={generating}
             className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 text-[16px] font-bold text-white disabled:opacity-40"
           >
             {generating ? (
