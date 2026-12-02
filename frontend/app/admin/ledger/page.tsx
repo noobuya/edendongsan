@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { BookText, Calculator, Loader2, Pencil, Plus, TrendingUp, X } from "lucide-react";
+import { BookText, Calculator, Loader2, Pencil, Plus, Trash2, TrendingUp, X } from "lucide-react";
 import {
   createLedgerEntry,
   deleteLedgerEntriesBulk,
@@ -446,7 +446,7 @@ export default function AdminLedgerPage() {
 
           <p className="px-1 text-[11.5px] leading-relaxed text-slate-400">
             매출은 서명 완료일(없으면 생성일), 인건비는 완료 처리된 현장의 작업일 기준으로 자동 집계돼요. 수동
-            입력 항목은 연필 아이콘으로 고칠 수 있고, 어떤 거래든 줄을 3초간 꾹 누르면 삭제할 수 있어요
+            입력 항목은 연필 아이콘으로 고칠 수 있고, 휴지통 아이콘을 누르거나 줄을 3초간 꾹 누르면 삭제할 수 있어요
             (매출은 해당 견적 전체가 지워져요 — 되돌릴 수 없으니 신중하게).
           </p>
 
@@ -629,6 +629,19 @@ function TransactionRow({
           <Pencil className="h-3.5 w-3.5" />
         </button>
       ) : null}
+      {/* 휴지통 — 3초 누르기를 모르는 사람도 바로 지울 수 있게(사장님 요청:
+          "개별로 삭제가 가능한 아이콘"). 인건비는 개별 삭제 대상이 없어 숨긴다. */}
+      {!deleting && t.source !== "labor" && (
+        <button
+          type="button"
+          aria-label="삭제"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={onDelete}
+          className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-500"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      )}
     </li>
   );
 }
