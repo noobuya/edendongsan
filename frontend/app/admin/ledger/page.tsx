@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { BookText, Calculator, Loader2, Pencil, Plus, Trash2, TrendingUp, X } from "lucide-react";
+import { BookText, Calculator, ChevronDown, Loader2, Pencil, Plus, Trash2, TrendingUp, X } from "lucide-react";
 import {
   createLedgerEntry,
   deleteLedgerEntriesBulk,
@@ -55,7 +55,7 @@ function todayIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-const INCOME_CATEGORIES = ["계약금", "기타수입", "중고 장비 판매", "환급"];
+const INCOME_CATEGORIES = ["계약금", "잔금", "기타수입", "중고 장비 판매", "환급"];
 const EXPENSE_CATEGORIES = ["자재비", "유류비", "공구/장비", "사무용품", "통신비", "세금/보험", "수수료", "기타지출"];
 
 const SOURCE_LABEL: Record<LedgerTransaction["source"], string> = { quote: "매출", labor: "인건비", manual: "수동" };
@@ -120,6 +120,18 @@ export default function AdminLedgerPage() {
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // 메인에는 현장·날짜별 합계만 보이고, 눌러야 그 안의 상세 항목이 펼쳐진다
+  // (사장님 요청: "현장 및 날짜로 전체 금액만 메인에 보이게 하고 클릭하면 상세
+  // 내역 볼 수 있게"). 여러 그룹을 동시에 펼쳐둘 수 있게 Set으로 관리한다.
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  function toggleGroup(key: string) {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   async function load(t: string, m: string) {
     setBusy(true);
@@ -462,32 +474,45 @@ export default function AdminLedgerPage() {
               <p className="px-4 py-8 text-center text-[14px] text-slate-400">이 달에는 거래 내역이 없어요.</p>
             ) : (
               <div className="divide-y divide-slate-100">
-                {groupTransactions(summary.transactions).map((g) => (
-                  <div key={g.key} className="py-2">
-                    <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-2">
-                      <p className="truncate text-[13px] font-bold text-slate-700">
-                        {dateLabel(g.date)}
-                        <span className="ml-1.5 font-normal text-slate-400">{g.counterparty || "현장명 없음"}</span>
-                      </p>
-                      <p className="shrink-0 text-[12px] font-bold tabular-nums">
-                        {g.incomeTotal > 0 && <span className="text-emerald-600">+{won(g.incomeTotal)}</span>}
-                        {g.incomeTotal > 0 && g.expenseTotal > 0 && <span className="text-slate-300"> / </span>}
-                        {g.expenseTotal > 0 && <span className="text-rose-600">-{won(g.expenseTotal)}</span>}
-                      </p>
+                {groupTransactions(summary.transactions).map((g) => {
+                  const open = expandedGroups.has(g.key);
+                  return (
+                    <div key={g.key}>
+                      <button
+                        type="button"
+                        onClick={() => toggleGroup(g.key)}
+                        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
+                          <span className="truncate text-[13px] font-bold text-slate-700">
+                            {dateLabel(g.date)}
+                            <span className="ml-1.5 font-normal text-slate-400">{g.counterparty || "현장명 없음"}</span>
+                            <span className="ml-1.5 font-normal text-slate-300">· {g.items.length}건</span>
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-[12px] font-bold tabular-nums">
+                          {g.incomeTotal > 0 && <span className="text-emerald-600">+{won(g.incomeTotal)}</span>}
+                          {g.incomeTotal > 0 && g.expenseTotal > 0 && <span className="text-slate-300"> / </span>}
+                          {g.expenseTotal > 0 && <span className="text-rose-600">-{won(g.expenseTotal)}</span>}
+                        </span>
+                      </button>
+                      {open && (
+                        <ul className="divide-y divide-slate-50 bg-slate-50/50">
+                          {g.items.map((t) => (
+                            <TransactionRow
+                              key={t.id}
+                              t={t}
+                              deleting={deletingId === t.id}
+                              onEdit={() => openEdit(t)}
+                              onDelete={() => removeTransaction(t)}
+                            />
+                          ))}
+                        </ul>
+                      )}
                     </div>
-                    <ul className="divide-y divide-slate-50 bg-slate-50/50">
-                      {g.items.map((t) => (
-                        <TransactionRow
-                          key={t.id}
-                          t={t}
-                          deleting={deletingId === t.id}
-                          onEdit={() => openEdit(t)}
-                          onDelete={() => removeTransaction(t)}
-                        />
-                      ))}
-                    </ul>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

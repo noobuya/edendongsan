@@ -84,7 +84,11 @@ export default function DailySettlementPage() {
   const [date, setDate] = useState(todayIso);
   const [counterparty, setCounterparty] = useState("");
 
-  const [income, setIncome] = useState("");
+  // 계약금만 받은 날은 계약금 칸만, 잔금(최종금액)을 받는 날은(보통 다른 날, 같은
+  // 현장/고객명으로 다시 들어와서) 잔금 칸만 채운다 — 전체를 한 번에 받았으면 둘 중
+  // 아무 칸에나 넣어도 된다(사장님 요청: "계약금만 받았고 추후에 전체를 받는다면").
+  const [deposit, setDeposit] = useState("");
+  const [balance, setBalance] = useState("");
   const [materialCost, setMaterialCost] = useState("");
   const [laborItems, setLaborItems] = useState<AmountItem[]>([{ label: "기공비", amount: "" }]);
   const [mealCost, setMealCost] = useState("");
@@ -124,7 +128,7 @@ export default function DailySettlementPage() {
 
   const laborTotal = laborItems.reduce((sum, i) => sum + toNumber(i.amount), 0);
   const otherTotal = otherItems.reduce((sum, i) => sum + toNumber(i.amount), 0);
-  const incomeTotal = toNumber(income);
+  const incomeTotal = toNumber(deposit) + toNumber(balance);
   const expenseTotal = toNumber(materialCost) + laborTotal + toNumber(mealCost) + fuelCost + otherTotal;
   const net = incomeTotal - expenseTotal;
 
@@ -143,7 +147,8 @@ export default function DailySettlementPage() {
     const push = (type: "income" | "expense", category: string, amount: number, memo = "") => {
       if (amount > 0) entries.push({ date, type, category, counterparty: counterparty.trim(), amount: Math.round(amount), memo });
     };
-    push("income", "받은 금액", incomeTotal);
+    push("income", "계약금", toNumber(deposit));
+    push("income", "잔금", toNumber(balance));
     push("expense", "재료값", toNumber(materialCost));
     laborItems.forEach((item) => push("expense", item.label.trim() || "인건비", toNumber(item.amount)));
     push("expense", "밥값", toNumber(mealCost));
@@ -166,7 +171,8 @@ export default function DailySettlementPage() {
   }
 
   function resetForm() {
-    setIncome("");
+    setDeposit("");
+    setBalance("");
     setMaterialCost("");
     setLaborItems([{ label: "기공비", amount: "" }]);
     setMealCost("");
@@ -259,17 +265,34 @@ export default function DailySettlementPage() {
             <input className={input} value={counterparty} onChange={(e) => setCounterparty(e.target.value)} placeholder="예: OO아파트" />
           </div>
         </div>
-        <div>
-          <span className={label}>오늘 받은 금액</span>
-          <input
-            type="number"
-            inputMode="numeric"
-            className={input}
-            value={income}
-            onChange={(e) => setIncome(e.target.value)}
-            placeholder="0"
-          />
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <span className={label}>계약금 받음</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              className={input}
+              value={deposit}
+              onChange={(e) => setDeposit(e.target.value)}
+              placeholder="0"
+            />
+          </div>
+          <div>
+            <span className={label}>잔금(최종금액) 받음</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              className={input}
+              value={balance}
+              onChange={(e) => setBalance(e.target.value)}
+              placeholder="0"
+            />
+          </div>
         </div>
+        <p className="text-[11.5px] leading-relaxed text-slate-400">
+          오늘 계약금만 받았으면 계약금 칸에만 적으세요. 나중에 잔금 받는 날 같은 현장/고객명으로 다시 들어와
+          잔금 칸에 적으면 돼요. 한 번에 전체를 받았으면 아무 칸에나 적어도 됩니다.
+        </p>
       </section>
 
       <section className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
