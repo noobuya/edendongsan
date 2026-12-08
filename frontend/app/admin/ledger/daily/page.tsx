@@ -288,7 +288,7 @@ export default function DailySettlementPage() {
             {laborItems.map((item, i) => (
               <div key={i} className="flex gap-2">
                 <input
-                  className={`${smallInput} w-28 shrink-0`}
+                  className={`${smallInput} w-24 shrink-0`}
                   value={item.label}
                   onChange={(e) => updateItem(laborItems, setLaborItems, i, { label: e.target.value })}
                   placeholder="조공비"
@@ -296,7 +296,7 @@ export default function DailySettlementPage() {
                 <input
                   type="number"
                   inputMode="numeric"
-                  className={smallInput}
+                  className={`${smallInput} min-w-0 flex-1`}
                   value={item.amount}
                   onChange={(e) => updateItem(laborItems, setLaborItems, i, { amount: e.target.value })}
                   placeholder="0"
@@ -425,7 +425,7 @@ export default function DailySettlementPage() {
             {otherItems.map((item, i) => (
               <div key={i} className="flex gap-2">
                 <input
-                  className={`${smallInput} w-28 shrink-0`}
+                  className={`${smallInput} w-24 shrink-0`}
                   value={item.label}
                   onChange={(e) => updateItem(otherItems, setOtherItems, i, { label: e.target.value })}
                   placeholder="간식비"
@@ -433,7 +433,7 @@ export default function DailySettlementPage() {
                 <input
                   type="number"
                   inputMode="numeric"
-                  className={smallInput}
+                  className={`${smallInput} min-w-0 flex-1`}
                   value={item.amount}
                   onChange={(e) => updateItem(otherItems, setOtherItems, i, { amount: e.target.value })}
                   placeholder="0"

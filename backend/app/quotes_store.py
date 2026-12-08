@@ -152,10 +152,24 @@ def set_negotiated_total(job_id: str, new_total_cost: int, note: str = "") -> di
 def set_payment_status(job_id: str, payment_status: str) -> dict | None:
     """견적의 결제 진행 상태(대기/계약금완료/잔금완료)를 기록한다. 서명·현장조건과
     달리 공사가 끝난 뒤에도(심지어 done이 아니어도) 여러 번 바뀔 수 있는 값이라
-    덮어쓰기를 막지 않는다 — 입금이 밀리거나 분할로 들어오는 경우가 흔하다."""
+    덮어쓰기를 막지 않는다 — 입금이 밀리거나 분할로 들어오는 경우가 흔하다.
+
+    deposit_paid/balance_paid로 처음 넘어가는 순간의 날짜를 deposit_paid_at/
+    balance_paid_at에 남긴다(가게부가 "계약금 받은 날"·"잔금 받은 날"에 각각
+    수입을 찍을 수 있게 — ledger.py의 _quote_transactions 참고). 이미 찍혀 있으면
+    다시 안 건드려 날짜가 밀리지 않고, "대기"로 되돌리면(실수 교정용) 둘 다 지워
+    다음에 다시 계약금완료로 넘길 때 그 시점 날짜를 새로 받는다."""
     quote = load_quote(job_id)
     if quote is None:
         return None
+    now = datetime.now(timezone.utc).isoformat()
+    if payment_status == "deposit_paid" and not quote.get("deposit_paid_at"):
+        quote["deposit_paid_at"] = now
+    elif payment_status == "balance_paid" and not quote.get("balance_paid_at"):
+        quote["balance_paid_at"] = now
+    elif payment_status == "pending":
+        quote.pop("deposit_paid_at", None)
+        quote.pop("balance_paid_at", None)
     quote["payment_status"] = payment_status
     save_quote(job_id, quote)
     return quote

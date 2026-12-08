@@ -6,7 +6,9 @@ DB) 두 저장소를 "읽기 집계"로만 묶는다. 어느 매출이 어느 �
 지출 합"을 나란히 보여주는 사업 전체 집계로 충분하다고 판단했다).
 
 월 귀속 기준:
-- 매출/자재비: 완료(status=done)된 견적의 완료일(서명일, 없으면 생성일)이 그 달.
+- 매출: 계약금/잔금을 구분해 기록한 견적(payment_status)은 각각 실제 입금일이 그 달,
+  구분하지 않은 건은 완료(status=done)된 견적의 완료일(서명일, 없으면 생성일)이 그 달.
+- 자재비: 완료(status=done)된 견적의 완료일이 그 달(결제 시점과 무관).
 - 인건비: COMPLETED 처리된 지원 건의 FieldJob.job_date(실제 작업한 날짜)가 그 달.
 - 미수금 건수는 월과 무관한 현재 시점 스냅샷이다(잔금이 밀린 건 전부 센다)."""
 from datetime import datetime, timezone
@@ -48,9 +50,7 @@ def _parse_month(month: str) -> datetime:
     return datetime(year, mon, 1, tzinfo=timezone.utc)
 
 
-def _quote_month_key(quote: dict) -> str | None:
-    """완료된 견적이 귀속되는 달(YYYY-MM) — 서명일 우선, 없으면 생성일."""
-    raw = (quote.get("signature") or {}).get("signed_at") or quote.get("created_at") or ""
+def _month_key(raw: str) -> str | None:
     try:
         dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
@@ -58,18 +58,47 @@ def _quote_month_key(quote: dict) -> str | None:
     return f"{dt.year:04d}-{dt.month:02d}"
 
 
+def _quote_month_key(quote: dict) -> str | None:
+    """완료된 견적이 귀속되는 달(YYYY-MM) — 서명일 우선, 없으면 생성일."""
+    raw = (quote.get("signature") or {}).get("signed_at") or quote.get("created_at") or ""
+    return _month_key(raw)
+
+
 def _revenue_and_material(month_start: datetime) -> tuple[int, int]:
+    """매출: 계약금/잔금을 구분해 기록한 건(payment_status가 deposit_paid·
+    balance_paid)이면 각각 실제 입금일 기준 월에 나눠 잡는다 — 계약금 받은 달과
+    시공 완료 달이 다르면 가게부(ledger.py의 _quote_transactions와 같은 기준)와
+    숫자가 어긋나던 문제의 수정. 구분하지 않은 건은 기존처럼 완료일에 전체를
+    한 번에. 자재비는 계약금/잔금과 무관하게 항상 완료일 기준(공사 자체가 그
+    달에 끝났다는 사실은 결제 시점과 별개)."""
     key = f"{month_start.year:04d}-{month_start.month:02d}"
     revenue = 0
     material = 0
     for quote in list_quotes():
         if quote.get("status") != "done" or quote.get("kind") == "blog_only":
             continue
-        if _quote_month_key(quote) != key:
-            continue
         estimate = quote.get("estimate") or {}
-        revenue += estimate.get("total_cost", 0)
-        material += estimate.get("material_total", 0)
+        total = estimate.get("total_cost", 0)
+        completion_key = _quote_month_key(quote)
+        if completion_key == key:
+            material += estimate.get("material_total", 0)
+
+        payment_status = quote.get("payment_status") or "pending"
+        deposit_amount = (estimate.get("deposit") or {}).get("amount", 0)
+        if payment_status == "pending" or not deposit_amount:
+            if completion_key == key:
+                revenue += total
+            continue
+
+        deposit_key = _month_key(quote.get("deposit_paid_at") or "") or completion_key
+        if deposit_key == key:
+            revenue += deposit_amount
+
+        if payment_status == "balance_paid":
+            balance_amount = total - deposit_amount
+            balance_key = _month_key(quote.get("balance_paid_at") or "") or completion_key
+            if balance_amount > 0 and balance_key == key:
+                revenue += balance_amount
     return revenue, material
 
 

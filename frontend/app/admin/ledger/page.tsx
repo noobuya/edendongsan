@@ -55,7 +55,7 @@ function todayIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-const INCOME_CATEGORIES = ["기타수입", "중고 장비 판매", "환급"];
+const INCOME_CATEGORIES = ["계약금", "기타수입", "중고 장비 판매", "환급"];
 const EXPENSE_CATEGORIES = ["자재비", "유류비", "공구/장비", "사무용품", "통신비", "세금/보험", "수수료", "기타지출"];
 
 const SOURCE_LABEL: Record<LedgerTransaction["source"], string> = { quote: "매출", labor: "인건비", manual: "수동" };

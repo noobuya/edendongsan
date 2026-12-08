@@ -4,9 +4,10 @@
 것과 달리, 여기는 건별로 늘어선 전표를 돌려준다 — 전통적인 장부처럼 한 줄 한
 줄을 사장님이 눈으로 확인할 수 있게 하는 게 목적이다.
 
-월 귀속 기준은 finance.py와 맞춘다(_quote_month_key 재사용): 매출은 서명일
-(없으면 생성일), 인건비는 FieldJob.job_date. 수동 입력은 사장님이 직접 고른
-날짜를 그대로 쓴다."""
+월 귀속 기준은 finance.py와 맞춘다: 인건비는 FieldJob.job_date, 수동 입력은
+사장님이 직접 고른 날짜. 매출은 계약금/잔금을 구분해 기록한 건이면 각각 실제
+입금일(deposit_paid_at/balance_paid_at), 구분하지 않은 건은 완료일(서명일, 없으면
+생성일) — _quote_transactions 참고."""
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from app import ledger_store as store
@@ -15,7 +16,7 @@ from app.models import ApplicationStatus, FieldJob, JobApplication, User
 from app.owner_auth import is_owner
 from app.quotes_store import delete_quote as _delete_quote_file
 from app.quotes_store import list_quotes
-from app.routers.finance import _add_months, _parse_month, _quote_month_key
+from app.routers.finance import _add_months, _parse_month
 from app.schemas import LedgerEntry, LedgerEntryRequest, LedgerSummaryResponse, LedgerTransaction
 
 
@@ -34,26 +35,76 @@ def _quote_date(quote: dict) -> str:
 
 
 def _quote_transactions(month: str) -> list[LedgerTransaction]:
+    """완료된 견적의 매출 — 계약금/잔금을 사장님이 구분해 기록했으면(payment_status가
+    deposit_paid·balance_paid) 실제 돈이 들어온 날짜 기준으로 "계약금"·"잔금" 두 건으로
+    나눠 찍는다(계약금 받은 달과 시공 완료 달이 다르면 가게부 수입이 실제 입금과
+    어긋나던 문제의 수정). 아직 계약금/잔금을 구분하지 않은 건(payment_status 기본값
+    "대기", 또는 옛날 견적처럼 계약금 정보가 없는 건)은 기존처럼 완료일에 전체 금액을
+    한 번에 찍는다 — 하위 호환."""
     rows = []
     for quote in list_quotes():
         if quote.get("status") != "done" or quote.get("kind") == "blog_only":
             continue
-        if _quote_month_key(quote) != month:
-            continue
         estimate = quote.get("estimate") or {}
-        rows.append(
-            LedgerTransaction(
-                id=f"quote:{quote['job_id']}",
-                date=_quote_date(quote),
-                type="income",
-                category="매출",
-                counterparty=quote.get("customer_name") or "고객명 미입력",
-                amount=estimate.get("total_cost", 0),
-                memo="시공 견적",
-                source="quote",
-                job_id=quote["job_id"],
+        total = estimate.get("total_cost", 0)
+        payment_status = quote.get("payment_status") or "pending"
+        deposit_amount = (estimate.get("deposit") or {}).get("amount", 0)
+        counterparty = quote.get("customer_name") or "고객명 미입력"
+        job_id = quote["job_id"]
+
+        if payment_status == "pending" or not deposit_amount:
+            date = _quote_date(quote)
+            if date[:7] != month:
+                continue
+            rows.append(
+                LedgerTransaction(
+                    id=f"quote:{job_id}",
+                    date=date,
+                    type="income",
+                    category="매출",
+                    counterparty=counterparty,
+                    amount=total,
+                    memo="시공 견적",
+                    source="quote",
+                    job_id=job_id,
+                )
             )
-        )
+            continue
+
+        fallback_date = _quote_date(quote)
+        deposit_date = (quote.get("deposit_paid_at") or fallback_date)[:10]
+        if deposit_date[:7] == month:
+            rows.append(
+                LedgerTransaction(
+                    id=f"quote:{job_id}:deposit",
+                    date=deposit_date,
+                    type="income",
+                    category="계약금",
+                    counterparty=counterparty,
+                    amount=deposit_amount,
+                    memo="시공 견적(계약금)",
+                    source="quote",
+                    job_id=job_id,
+                )
+            )
+
+        if payment_status == "balance_paid":
+            balance_amount = total - deposit_amount
+            balance_date = (quote.get("balance_paid_at") or fallback_date)[:10]
+            if balance_amount > 0 and balance_date[:7] == month:
+                rows.append(
+                    LedgerTransaction(
+                        id=f"quote:{job_id}:balance",
+                        date=balance_date,
+                        type="income",
+                        category="잔금",
+                        counterparty=counterparty,
+                        amount=balance_amount,
+                        memo="시공 견적(잔금)",
+                        source="quote",
+                        job_id=job_id,
+                    )
+                )
     return rows
 
 
