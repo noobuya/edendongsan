@@ -27,7 +27,7 @@ const TOKEN_KEY = "eden-admin-token";
 
 function readToken(): string {
   try {
-    return sessionStorage.getItem(TOKEN_KEY) ?? "";
+    return localStorage.getItem(TOKEN_KEY) ?? "";
   } catch {
     return "";
   }
@@ -35,8 +35,8 @@ function readToken(): string {
 
 function writeToken(value: string) {
   try {
-    if (value) sessionStorage.setItem(TOKEN_KEY, value);
-    else sessionStorage.removeItem(TOKEN_KEY);
+    if (value) localStorage.setItem(TOKEN_KEY, value);
+    else localStorage.removeItem(TOKEN_KEY);
   } catch {
     /* 저장이 막혀 있어도 이 화면에서는 계속 쓸 수 있다. */
   }

@@ -10,7 +10,7 @@ const FUEL_SETTINGS_KEY = "eden-daily-fuel-settings";
 
 function readToken(): string {
   try {
-    return sessionStorage.getItem(TOKEN_KEY) ?? "";
+    return localStorage.getItem(TOKEN_KEY) ?? "";
   } catch {
     return "";
   }
@@ -200,7 +200,7 @@ export default function DailySettlementPage() {
             onKeyDown={(e) => {
               if (e.key === "Enter" && tokenInput.trim()) {
                 try {
-                  sessionStorage.setItem(TOKEN_KEY, tokenInput.trim());
+                  localStorage.setItem(TOKEN_KEY, tokenInput.trim());
                 } catch {}
                 setToken(tokenInput.trim());
                 setAuthorized(true);
@@ -211,7 +211,7 @@ export default function DailySettlementPage() {
             onClick={() => {
               if (!tokenInput.trim()) return;
               try {
-                sessionStorage.setItem(TOKEN_KEY, tokenInput.trim());
+                localStorage.setItem(TOKEN_KEY, tokenInput.trim());
               } catch {}
               setToken(tokenInput.trim());
               setAuthorized(true);
