@@ -59,8 +59,13 @@ function loadFuelSettings(): FuelSettings {
 
 const input =
   "h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-[15px] text-slate-900 outline-none focus:border-indigo-500";
-const smallInput =
-  "h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-[14px] text-slate-900 outline-none focus:border-indigo-500";
+// w-full이 포함돼 있어, 같은 입력창에 w-24 같은 다른 너비 클래스를 덧붙이면
+// Tailwind가 생성한 CSS 순서상 w-full이 이겨버려(className 순서와 무관) 너비가
+// 안 줄어드는 문제가 있었다(기공비/조공비 줄의 금액칸이 화면 밖으로 밀리던 버그의
+// 원인) — 너비를 따로 지정할 자리(인건비·기타비용 줄)는 폭 없는 smallInputBase를 쓴다.
+const smallInputBase =
+  "h-11 rounded-xl border border-slate-200 bg-white px-3.5 text-[14px] text-slate-900 outline-none focus:border-indigo-500";
+const smallInput = `${smallInputBase} w-full`;
 const label = "mb-1.5 block text-[12.5px] font-semibold text-slate-500";
 
 /** 오늘 현장 정산 — 작업 견적(자동 매출 집계)과 무관하게, 사장님이 그날 실제로
@@ -288,7 +293,7 @@ export default function DailySettlementPage() {
             {laborItems.map((item, i) => (
               <div key={i} className="flex gap-2">
                 <input
-                  className={`${smallInput} w-24 shrink-0`}
+                  className={`${smallInputBase} w-24 shrink-0`}
                   value={item.label}
                   onChange={(e) => updateItem(laborItems, setLaborItems, i, { label: e.target.value })}
                   placeholder="조공비"
@@ -296,7 +301,7 @@ export default function DailySettlementPage() {
                 <input
                   type="number"
                   inputMode="numeric"
-                  className={`${smallInput} min-w-0 flex-1`}
+                  className={`${smallInputBase} min-w-0 flex-1`}
                   value={item.amount}
                   onChange={(e) => updateItem(laborItems, setLaborItems, i, { amount: e.target.value })}
                   placeholder="0"
@@ -425,7 +430,7 @@ export default function DailySettlementPage() {
             {otherItems.map((item, i) => (
               <div key={i} className="flex gap-2">
                 <input
-                  className={`${smallInput} w-24 shrink-0`}
+                  className={`${smallInputBase} w-24 shrink-0`}
                   value={item.label}
                   onChange={(e) => updateItem(otherItems, setOtherItems, i, { label: e.target.value })}
                   placeholder="간식비"
@@ -433,7 +438,7 @@ export default function DailySettlementPage() {
                 <input
                   type="number"
                   inputMode="numeric"
-                  className={`${smallInput} min-w-0 flex-1`}
+                  className={`${smallInputBase} min-w-0 flex-1`}
                   value={item.amount}
                   onChange={(e) => updateItem(otherItems, setOtherItems, i, { amount: e.target.value })}
                   placeholder="0"
