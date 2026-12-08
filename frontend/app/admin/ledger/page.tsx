@@ -78,6 +78,37 @@ function emptyForm(type: LedgerEntryType = "expense"): FormState {
   return { id: null, date: todayIso(), type, category: "", counterparty: "", amount: "", memo: "" };
 }
 
+interface TransactionGroup {
+  key: string;
+  date: string;
+  counterparty: string;
+  items: LedgerTransaction[];
+  incomeTotal: number;
+  expenseTotal: number;
+}
+
+/** 거래 내역을 "현장(거래처)·날짜" 단위로 묶는다 — 사장님 요청: 한꺼번에 쭉 나열된
+ *  목록 대신, 오늘 현장 정산처럼 같은 날 같은 현장에서 나온 수입/지출(받은 금액·
+ *  재료값·기공비·조공비·밥값·기름값 등)을 한 덩어리로 보고 그 안에서 수정·삭제할
+ *  수 있게. 거래처를 안 적은 항목(예: 현장과 무관한 사무용품비)은 "현장명 없음"으로
+ *  같은 날짜 안에서만 묶인다. summary.transactions가 이미 날짜 내림차순이라
+ *  Map 등록 순서를 그대로 쓰면 그룹도 최신 날짜부터 나온다. */
+function groupTransactions(transactions: LedgerTransaction[]): TransactionGroup[] {
+  const groups = new Map<string, TransactionGroup>();
+  for (const t of transactions) {
+    const key = `${t.date}__${t.counterparty}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { key, date: t.date, counterparty: t.counterparty, items: [], incomeTotal: 0, expenseTotal: 0 };
+      groups.set(key, g);
+    }
+    g.items.push(t);
+    if (t.type === "income") g.incomeTotal += t.amount;
+    else g.expenseTotal += t.amount;
+  }
+  return Array.from(groups.values());
+}
+
 export default function AdminLedgerPage() {
   const [token, setToken] = useState("");
   const [tokenInput, setTokenInput] = useState("");
@@ -430,17 +461,34 @@ export default function AdminLedgerPage() {
             {summary.transactions.length === 0 ? (
               <p className="px-4 py-8 text-center text-[14px] text-slate-400">이 달에는 거래 내역이 없어요.</p>
             ) : (
-              <ul className="divide-y divide-slate-100">
-                {summary.transactions.map((t) => (
-                  <TransactionRow
-                    key={t.id}
-                    t={t}
-                    deleting={deletingId === t.id}
-                    onEdit={() => openEdit(t)}
-                    onDelete={() => removeTransaction(t)}
-                  />
+              <div className="divide-y divide-slate-100">
+                {groupTransactions(summary.transactions).map((g) => (
+                  <div key={g.key} className="py-2">
+                    <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-2">
+                      <p className="truncate text-[13px] font-bold text-slate-700">
+                        {dateLabel(g.date)}
+                        <span className="ml-1.5 font-normal text-slate-400">{g.counterparty || "현장명 없음"}</span>
+                      </p>
+                      <p className="shrink-0 text-[12px] font-bold tabular-nums">
+                        {g.incomeTotal > 0 && <span className="text-emerald-600">+{won(g.incomeTotal)}</span>}
+                        {g.incomeTotal > 0 && g.expenseTotal > 0 && <span className="text-slate-300"> / </span>}
+                        {g.expenseTotal > 0 && <span className="text-rose-600">-{won(g.expenseTotal)}</span>}
+                      </p>
+                    </div>
+                    <ul className="divide-y divide-slate-50 bg-slate-50/50">
+                      {g.items.map((t) => (
+                        <TransactionRow
+                          key={t.id}
+                          t={t}
+                          deleting={deletingId === t.id}
+                          onEdit={() => openEdit(t)}
+                          onDelete={() => removeTransaction(t)}
+                        />
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ul>
+              </div>
             )}
           </section>
 
